@@ -1,0 +1,243 @@
+{
+  "format": "budgetbeacon.exchange",
+  "version": 1,
+  "records": [
+    {
+      "at": 1793509080000,
+      "event": {
+        "kind": "objective.published",
+        "data": {
+          "service": "checkout",
+          "version": 1,
+          "effectiveAt": 1793509080000,
+          "target": 0.95,
+          "calendar": {
+            "kind": "local-day",
+            "timeZone": "America/New_York"
+          },
+          "maxGapMs": 360000,
+          "minimumRequests": 1,
+          "gateShortMs": 300000,
+          "gateMaxBurn": 2,
+          "rules": [
+            {
+              "id": "fast",
+              "shortMs": 300000,
+              "longMs": 600000,
+              "threshold": 1.5,
+              "recovery": 0.8,
+              "openAfter": 1,
+              "resolveAfter": 1,
+              "severity": "critical"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "at": 1793509080000,
+      "event": {
+        "kind": "source.routed",
+        "data": {
+          "source": "edge",
+          "effectiveAt": 1793509080000,
+          "service": "checkout",
+          "kind": "probe",
+          "modulus": null
+        }
+      }
+    },
+    {
+      "at": 1793509080000,
+      "event": {
+        "kind": "source.routed",
+        "data": {
+          "source": "proxy",
+          "effectiveAt": 1793509080000,
+          "service": "checkout",
+          "kind": "counter",
+          "modulus": 100
+        }
+      }
+    },
+    {
+      "at": 1793509260000,
+      "event": {
+        "kind": "observation.recorded",
+        "data": [
+          {
+            "observation": {
+              "source": "edge",
+              "generation": "g1",
+              "sequence": 0,
+              "at": 1793509080000,
+              "kind": "probe",
+              "outcome": "good"
+            },
+            "route": {
+              "source": "edge",
+              "effectiveAt": 1793509080000,
+              "service": "checkout",
+              "kind": "probe",
+              "modulus": null
+            },
+            "receivedAt": 1793509260000
+          },
+          {
+            "observation": {
+              "source": "proxy",
+              "generation": "g1",
+              "sequence": 0,
+              "at": 1793509080000,
+              "kind": "counter",
+              "total": 95,
+              "bad": 90
+            },
+            "route": {
+              "source": "proxy",
+              "effectiveAt": 1793509080000,
+              "service": "checkout",
+              "kind": "counter",
+              "modulus": 100
+            },
+            "receivedAt": 1793509260000
+          },
+          {
+            "observation": {
+              "source": "edge",
+              "generation": "g1",
+              "sequence": 1,
+              "at": 1793509140000,
+              "kind": "probe",
+              "outcome": "bad"
+            },
+            "route": {
+              "source": "edge",
+              "effectiveAt": 1793509080000,
+              "service": "checkout",
+              "kind": "probe",
+              "modulus": null
+            },
+            "receivedAt": 1793509260000
+          },
+          {
+            "observation": {
+              "source": "proxy",
+              "generation": "g1",
+              "sequence": 1,
+              "at": 1793509140000,
+              "kind": "counter",
+              "total": 5,
+              "bad": 94
+            },
+            "route": {
+              "source": "proxy",
+              "effectiveAt": 1793509080000,
+              "service": "checkout",
+              "kind": "counter",
+              "modulus": 100
+            },
+            "receivedAt": 1793509260000
+          },
+          {
+            "observation": {
+              "source": "edge",
+              "generation": "g1",
+              "sequence": 2,
+              "at": 1793509200000,
+              "kind": "probe",
+              "outcome": "bad"
+            },
+            "route": {
+              "source": "edge",
+              "effectiveAt": 1793509080000,
+              "service": "checkout",
+              "kind": "probe",
+              "modulus": null
+            },
+            "receivedAt": 1793509260000
+          },
+          {
+            "observation": {
+              "source": "proxy",
+              "generation": "g1",
+              "sequence": 2,
+              "at": 1793509200000,
+              "kind": "counter",
+              "total": 15,
+              "bad": 98
+            },
+            "route": {
+              "source": "proxy",
+              "effectiveAt": 1793509080000,
+              "service": "checkout",
+              "kind": "counter",
+              "modulus": 100
+            },
+            "receivedAt": 1793509260000
+          }
+        ]
+      }
+    },
+    {
+      "at": 1793509260000,
+      "checkpoint": {
+        "service": "checkout",
+        "asOf": 1793509260000,
+        "totals": {
+          "requests": "23",
+          "errors": "10",
+          "excludedRequests": "0",
+          "excludedErrors": "0",
+          "remainingMicros": "-8850000"
+        }
+      }
+    },
+    {
+      "at": 1793509260000,
+      "event": {
+        "kind": "incident.confirmed",
+        "data": {
+          "service": "checkout",
+          "id": "edge-incident",
+          "confirmedBy": "operator",
+          "fromAlert": "aa09251c45b09c343eed9720ccf93d41062518e5e0dad2b670c395e2bba62565",
+          "note": "Upstream outage confirmed",
+          "confirmedAt": 1793509260000
+        }
+      }
+    },
+    {
+      "at": 1793509260000,
+      "event": {
+        "kind": "exclusion.revised",
+        "data": {
+          "service": "checkout",
+          "incidentId": "edge-incident",
+          "revision": 1,
+          "start": 1793509140000,
+          "end": 1793509260000,
+          "sources": null,
+          "state": "active",
+          "operator": "operator",
+          "reason": "Incident samples excluded from the SLO by service policy",
+          "recordedAt": 1793509260000
+        }
+      }
+    },
+    {
+      "at": 1793509260000,
+      "checkpoint": {
+        "service": "checkout",
+        "asOf": 1793509260000,
+        "totals": {
+          "requests": "1",
+          "errors": "0",
+          "excludedRequests": "22",
+          "excludedErrors": "10",
+          "remainingMicros": "50000"
+        }
+      }
+    }
+  ]
+}

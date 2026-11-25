@@ -1,0 +1,20 @@
+{
+  "name": "budgetbeacon",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "bin": { "budgetbeacon": "dist/cli.js" },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "node --test test/*.test.mjs",
+    "start": "node dist/cli.js serve",
+    "demo": "node scripts/demo.mjs",
+    "bench": "node scripts/bench.mjs",
+    "sample:write": "node scripts/demo.mjs --write-sample"
+  },
+  "devDependencies": {
+    "@types/node": "22.15.3",
+    "typescript": "5.8.3"
+  }
+}

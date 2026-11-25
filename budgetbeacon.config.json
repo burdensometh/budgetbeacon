@@ -1,0 +1,12 @@
+{
+  "storage": { "journal": "var/budgetbeacon.v1.jsonl" },
+  "http": { "host": "127.0.0.1", "port": 8787, "maxBytes": 2097152 },
+  "ingest": { "futureToleranceMs": 5000 },
+  "notify": {
+    "url": null,
+    "timeoutMs": 3000,
+    "intervalMs": 1000,
+    "retry": { "initialMs": 1000, "maximumMs": 60000 }
+  },
+  "evaluation": { "intervalMs": 0 }
+}
