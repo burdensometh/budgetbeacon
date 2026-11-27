@@ -22,6 +22,22 @@ export interface Counter extends ObservationBase {
 
 export type Observation = Probe | Counter;
 
+/** Operator-submitted correction of one already accepted probe judgment. */
+export interface ProbeCorrectionInput {
+  source: string;
+  generation: string;
+  sequence: number;
+  outcome: Probe['outcome'];
+}
+
+/** Durable correction fact. Service and event time are copied from the original probe. */
+export interface ProbeCorrection extends ProbeCorrectionInput {
+  service: string;
+  at: number;
+  previousOutcome: Probe['outcome'];
+  correctedAt: number;
+}
+
 export interface SourceRoute {
   source: string;
   effectiveAt: number;
@@ -115,4 +131,34 @@ export function recordedBatch(input: unknown): RecordedObservation[] {
     row => JSON.stringify([row.observation.source, row.observation.generation, row.observation.sequence]),
     'recorded observations',
   );
+}
+
+export function probeCorrectionInput(input: unknown): ProbeCorrectionInput {
+  const data = object(input, 'correction');
+  fields(data, ['source', 'generation', 'sequence', 'outcome'], 'correction');
+  return {
+    source: id(data.source, 'correction.source'),
+    generation: id(data.generation, 'correction.generation'),
+    sequence: integer(data.sequence, 'correction.sequence'),
+    outcome: choice(data.outcome, 'correction.outcome', ['good', 'bad']),
+  };
+}
+
+export function probeCorrection(input: unknown): ProbeCorrection {
+  const data = object(input, 'recorded correction');
+  fields(data, ['source', 'generation', 'sequence', 'outcome', 'service', 'at', 'previousOutcome', 'correctedAt'], 'recorded correction');
+  const row = {
+    source: id(data.source, 'correction.source'),
+    generation: id(data.generation, 'correction.generation'),
+    sequence: integer(data.sequence, 'correction.sequence'),
+    outcome: choice(data.outcome, 'correction.outcome', ['good', 'bad']),
+    service: id(data.service, 'correction.service'),
+    at: timestamp(data.at, 'correction.at'),
+    previousOutcome: choice(data.previousOutcome, 'correction.previousOutcome', ['good', 'bad']),
+    correctedAt: timestamp(data.correctedAt, 'correction.correctedAt'),
+  };
+  if (row.correctedAt < row.at) {
+    invalid('correction cannot be recorded before the original observation time');
+  }
+  return row;
 }

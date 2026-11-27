@@ -253,6 +253,15 @@ export function resources(beacon: Beacon, options: ApiOptions): Resource {
         exactPath(path, 2);
         query.allow();
         return ok(await beacon.ingest(observationBatch(await body(context))));
+      case 'corrections':
+        exactPath(path, 2);
+        if (context.method === 'GET') {
+          query.allow('source');
+          return ok({ corrections: state.ingest.correctionHistory(query.identifier('source')) });
+        }
+        method(context, 'POST');
+        query.allow();
+        return ok(await beacon.correctProbe(await body(context)));
       case 'watermarks':
         method(context, 'GET');
         exactPath(path, 2);

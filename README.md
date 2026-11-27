@@ -49,6 +49,12 @@ curl -sS http://127.0.0.1:8787/v1/services/store/budget \
 
 An observation ID is the tuple of source, generation, and sequence. Exact retries are accepted idempotently. A conflicting ID rejects the batch. Late observations preserve their event time and can revise the current published tick. Watermarks track highest sequence, latest event time, and unique receipt count per source generation.
 
+### Probe corrections
+
+Use `POST /v1/corrections` with `source`, `generation`, `sequence` and `outcome` to correct an already accepted probe judgment. A correction may only reference an existing probe by its original source, generation and sequence; counter observations cannot be corrected. The service and event time are copied from the original fact and cannot be supplied or changed, and the corrected outcome must differ from the original. Each original probe accepts at most one correction. Submitting the same corrected outcome again returns the original receipt idempotently with `frame: null` and `duplicate: true`; submitting a different corrected outcome for the same original probe returns HTTP 409. Concurrent conflicting submissions therefore accept at most one correction.
+
+The correction is an append-only `probe.corrected` journal fact. After it is recorded, windows, budgets, alerts and gate decisions count the corrected outcome exactly once, under the unchanged observation identity, service and event time. Publish a fresh budget (or issue a change, which publishes first) to apply it. Previously published budgets, alert notices and gate receipts retain their original evidence and still verify and replay against their journal prefix. `GET /v1/corrections` (optionally filtered by `source`) lists the accepted correction facts.
+
 Counter sources use `kind: "counter"` and readings with `total` and `bad`. A source may declare an exclusive positive modulus. Within a generation and route revision, the first sample is an anchor. Later contiguous samples yield a delta attached to the later reading's event time. A decrease with a declared modulus uses a single modular wrap. An unbounded decrease reports a reset. A sequence gap, a time gap beyond the objective, or a delta with more errors than requests contributes uncertainty. Agents should change generation after a known restart and sample often enough to prevent ambiguous multi-wrap readings.
 
 Windows use half-open intervals `[start, end)`. Rolling windows use UTC elapsed time. Local-day and local-month budgets use IANA zone boundaries, including 23-hour and 25-hour days. The budget accounting window begins at the later of the period start and the objective's effective time. Rolling alert and gate windows measure their full configured span and apply the current enabled objective. Sources are considered expected at the end of a window. Missing recent measurements and counter anomalies are exposed in quality fields. `window-audit` also reports internal gaps per source for investigation.
@@ -76,6 +82,7 @@ Prepend `/v1` to the paths below. Services, change IDs, incident IDs and source 
 | POST `/evaluations` | Evaluate selected services at one time using optional `services` and `asOf` |
 | GET `/services/{service}/status` | Objective, latest published budget, stale input reasons and source activity |
 | GET `/services/{service}/observations?start=&end=&source=&after=&limit=` | Accepted observations and effective source assignments |
+| POST `/corrections` and GET `/corrections?source=` | Submit a probe correction and list accepted correction facts |
 | GET `/sources?source=` and GET `/watermarks?source=` | Route contract history and intake watermarks |
 | GET `/sources/{source}/activity?start=&end=` | Time-scoped assignment and generation diagnostics |
 | GET `/services/{service}/objectives` | Service objective versions |

@@ -37,6 +37,8 @@ function matches(frame: Frame, service: string): boolean {
       return event.data.service === service;
     case 'observation.recorded':
       return event.data.some(row => row.route.service === service);
+    case 'probe.corrected':
+      return event.data.service === service;
     case 'change.issued':
       return event.data.request.service === service;
     case 'delivery.attempted':

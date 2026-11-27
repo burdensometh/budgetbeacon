@@ -9,7 +9,8 @@ import { noFaults } from '../core/faults.js';
 import type { Boundary } from '../core/faults.js';
 import { systemClock, timestamp } from '../core/time.js';
 import type { Clock } from '../core/time.js';
-import type { Observation, SourceRoute } from '../ingest/model.js';
+import type { Observation, ProbeCorrectionInput, SourceRoute } from '../ingest/model.js';
+import { probeCorrectionInput } from '../ingest/model.js';
 import type { JournalEvent } from '../journal/events.js';
 import type { Frame } from '../journal/format.js';
 import { Journal } from '../journal/store.js';
@@ -121,6 +122,24 @@ export class Beacon {
         frame: frame?.seq ?? null,
         services: Array.from(new Set(result.accepted.map(row => row.route.service))).sort(),
       };
+    });
+  }
+
+  /**
+   * Correct one accepted probe judgment. The correction keeps the original
+   * source/generation/sequence, service and event time. An exact retry returns the
+   * original receipt; a different correction for the same original probe conflicts.
+   */
+  correctProbe(input: unknown) {
+    return this.write(async () => {
+      const requested = probeCorrectionInput(input);
+      const now = this.now();
+      const record = this.state.ingest.buildCorrection(requested, now);
+      if (record.alreadyAccepted) {
+        return { correction: record.correction, frame: null, duplicate: true };
+      }
+      const frame = await this.journal.append({ kind: 'probe.corrected', data: record.correction }, now);
+      return { correction: record.correction, frame: frame.seq, duplicate: false };
     });
   }
 

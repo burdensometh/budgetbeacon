@@ -71,6 +71,12 @@ export class Projection {
         }
         this.ingest.record(event.data, seq);
         break;
+      case 'probe.corrected':
+        if (event.data.correctedAt !== at) {
+          conflict('correction receipt time does not match the journal');
+        }
+        this.ingest.applyCorrection(event.data, seq);
+        break;
       case 'objective.published':
         this.policy.publishObjective(event.data);
         break;

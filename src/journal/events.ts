@@ -5,14 +5,15 @@ import { changeRequest } from '../changegate/model.js';
 import { invalid } from '../core/errors.js';
 import { timestamp } from '../core/time.js';
 import { choice, fields, id, integer, object, string } from '../core/validation.js';
-import type { RecordedObservation, SourceRoute } from '../ingest/model.js';
-import { recordedBatch, sourceRoute } from '../ingest/model.js';
+import type { RecordedObservation, ProbeCorrection, SourceRoute } from '../ingest/model.js';
+import { probeCorrection, recordedBatch, sourceRoute } from '../ingest/model.js';
 import type { Exclusion, Incident, ServiceObjective } from '../policy/model.js';
 import { exclusion, incident, objective } from '../policy/model.js';
 
 export type JournalEvent =
   | { kind: 'source.routed'; data: SourceRoute }
   | { kind: 'observation.recorded'; data: RecordedObservation[] }
+  | { kind: 'probe.corrected'; data: ProbeCorrection }
   | { kind: 'objective.published'; data: ServiceObjective }
   | { kind: 'incident.confirmed'; data: Incident }
   | { kind: 'exclusion.revised'; data: Exclusion }
@@ -23,6 +24,7 @@ export type JournalEvent =
 const kinds = [
   'source.routed',
   'observation.recorded',
+  'probe.corrected',
   'objective.published',
   'incident.confirmed',
   'exclusion.revised',
@@ -75,6 +77,8 @@ export function journalEvent(input: unknown): JournalEvent {
       }
       return { kind, data: batch };
     }
+    case 'probe.corrected':
+      return { kind, data: probeCorrection(data.data) };
     case 'objective.published':
       return { kind, data: objective(data.data) };
     case 'incident.confirmed':

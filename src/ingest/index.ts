@@ -1,9 +1,13 @@
 import { compareText, equal, indexAtOrAfter, key, ordered } from '../core/identity.js';
 import { conflict, invalid, missing } from '../core/errors.js';
-import type { Counter, Observation, RecordedObservation, SourceRoute, Watermark } from './model.js';
+import type { Counter, Observation, Probe, ProbeCorrection, ProbeCorrectionInput, RecordedObservation, SourceRoute, Watermark } from './model.js';
 import { recordedObservation } from './model.js';
 
 export function observationKey(row: Observation): string {
+  return key(row.source, row.generation, row.sequence);
+}
+
+export function correctionKey(row: Pick<ProbeCorrection, 'source' | 'generation' | 'sequence'>): string {
   return key(row.source, row.generation, row.sequence);
 }
 
@@ -57,6 +61,7 @@ export class IngestIndex {
   private readonly watermarks = new Map<string, Watermark>();
   private readonly newestBySource = new Map<string, number>();
   private readonly revisions = new Map<string, number>();
+  private readonly corrections = new Map<string, ProbeCorrection>();
 
   prepareRoute(route: SourceRoute): boolean {
     const revisions = this.routes.get(route.source) ?? [];
@@ -187,6 +192,99 @@ export class IngestIndex {
 
   serviceRevision(service: string): number {
     return this.revisions.get(service) ?? 0;
+  }
+
+  /**
+   * Validates a correction against the current projection.
+   * Corrections only reference an existing probe by its original identity and may not
+   * change the service or the event time. One accepted correction per original probe;
+   * an exact retry resolves to the already accepted record.
+   */
+  buildCorrection(input: ProbeCorrectionInput, correctedAt: number): {
+    correction: ProbeCorrection;
+    alreadyAccepted: boolean;
+  } {
+    const identity = correctionKey(input);
+    const accepted = this.corrections.get(identity);
+    if (accepted) {
+      if (accepted.outcome !== input.outcome) {
+        conflict('probe observation already has a correction with a different corrected outcome');
+      }
+      return { correction: accepted, alreadyAccepted: true };
+    }
+    const recorded = this.observations.get(identity);
+    if (!recorded) {
+      missing('correction target probe observation has not been recorded');
+    }
+    if (recorded.observation.kind !== 'probe') {
+      invalid('corrections apply to probe observations only');
+    }
+    const original = recorded.observation;
+    if (original.outcome === input.outcome) {
+      invalid('corrected outcome matches the original probe judgment');
+    }
+    return {
+      correction: {
+        ...input,
+        service: recorded.route.service,
+        at: original.at,
+        previousOutcome: original.outcome,
+        correctedAt,
+      },
+      alreadyAccepted: false,
+    };
+  }
+
+  applyCorrection(correction: ProbeCorrection, revision: number): void {
+    const identity = correctionKey(correction);
+    if (this.corrections.has(identity)) {
+      conflict('probe correction repeated in the journal');
+    }
+    const recorded = this.observations.get(identity);
+    if (!recorded || recorded.observation.kind !== 'probe') {
+      conflict('correction does not match a recorded probe observation');
+    }
+    const original = recorded.observation as Probe;
+    if (
+      original.at !== correction.at ||
+      recorded.route.service !== correction.service ||
+      original.outcome !== correction.previousOutcome ||
+      original.outcome === correction.outcome
+    ) {
+      conflict('correction would change the original service, event time or probe identity');
+    }
+    const correctedRow: RecordedObservation = {
+      ...recorded,
+      observation: { ...original, outcome: correction.outcome },
+    };
+    this.observations.set(identity, correctedRow);
+    this.arrival.set(correctedRow, this.arrival.get(recorded) ?? 0);
+    this.replaceIndexed(this.bySource.get(original.source) ?? [], correctedRow);
+    const serviceRows = this.services.get(correction.service);
+    if (!serviceRows) {
+      conflict('correction service has no observation index');
+    }
+    this.replaceIndexed(serviceRows.rows, correctedRow);
+    this.corrections.set(identity, correction);
+    this.revisions.set(correction.service, revision);
+  }
+
+  private replaceIndexed(rows: RecordedObservation[], replacement: RecordedObservation): void {
+    const identity = observationKey(replacement.observation);
+    const position = rows.findIndex(row => observationKey(row.observation) === identity);
+    if (position < 0) {
+      conflict('correction target is absent from the service observation index');
+    }
+    rows[position] = replacement;
+  }
+
+  correction(input: ProbeCorrectionInput): ProbeCorrection | undefined {
+    return this.corrections.get(correctionKey(input));
+  }
+
+  correctionHistory(source?: string): ProbeCorrection[] {
+    return ordered(this.corrections.values(), row => correctionKey(row))
+      .filter(row => source === undefined || row.source === source);
   }
 
   watermarksFor(source?: string): Watermark[] {

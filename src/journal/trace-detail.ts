@@ -83,6 +83,19 @@ function describe(frame: Frame, state: Projection) {
   switch (event.kind) {
     case 'observation.recorded':
       return { ...header, points: event.data.length, streams: summarizeReadings(event.data) };
+    case 'probe.corrected':
+      return {
+        ...header,
+        correction: {
+          service: event.data.service,
+          source: event.data.source,
+          generation: event.data.generation,
+          sequence: event.data.sequence,
+          at: event.data.at,
+          previousOutcome: event.data.previousOutcome,
+          outcome: event.data.outcome,
+        },
+      };
     case 'budget.published':
       return { ...header, links: balanceLinks(event.data) };
     case 'change.issued':
