@@ -6,7 +6,10 @@ import { performance } from 'node:perf_hooks';
 import { ManualClock } from '../dist/core/time.js';
 import { Beacon } from '../dist/runtime/beacon.js';
 import { replay } from '../dist/runtime/replay.js';
-import { epoch, objective, probe, source } from './scenario.mjs';
+import { evaluateWindows } from '../dist/windows/engine.js';
+import { periodFor } from '../dist/policy/calendar.js';
+import { windowSpecs } from '../dist/budget/calculate.js';
+import { epoch, minute, objective, probe, source } from './scenario.mjs';
 
 function scale(variable, fallback, min, max) {
   const value = Number(process.env[variable] ?? fallback);
@@ -61,6 +64,85 @@ try {
   }
   assert.equal(sum, BigInt(expectedTraffic));
   phase('recompute-multiple-services', serviceCount, sum.toString());
+
+  // Twelve heavily overlapping windows for one service: one budget window plus
+  // eleven rolling spans, all ending at the same asOf and covering the same tail.
+  const overlapService = 'svc-overlap';
+  const overlapSource = 'probe-overlap';
+  const overlapRules = Array.from({ length: 5 }, (unused, index) => ({
+    id: 'rule-' + index,
+    shortMs: (index + 2) * minute,
+    longMs: (index + 7) * minute,
+    threshold: 2,
+    recovery: 1,
+    openAfter: 1,
+    resolveAfter: 1,
+    severity: 'critical',
+  }));
+  const overlapObjective = objective({
+    service: overlapService,
+    calendar: { kind: 'rolling', durationMs: asOf - epoch },
+    gateShortMs: minute,
+    rules: overlapRules,
+  });
+  await beacon.publishObjective(overlapObjective);
+  await beacon.routeSource(source(overlapSource, { service: overlapService }));
+  const overlapPoints = 4_000;
+  const overlapStart = asOf + 100;
+  const overlapEnd = overlapStart + overlapPoints * 100;
+  const overlapAsOf = overlapEnd + 100;
+  clock.set(overlapAsOf);
+  for (let offset = 0; offset < overlapPoints; offset += 1_000) {
+    const observations = [];
+    for (let seq = offset; seq < Math.min(overlapPoints, offset + 1_000); seq += 1) {
+      observations.push(probe(seq, seq % 301 === 0 ? 'bad' : 'good', overlapStart + seq * 100, overlapSource));
+    }
+    await beacon.ingest(observations);
+  }
+  const overlapSpecs = windowSpecs(overlapObjective, overlapAsOf, periodFor(overlapObjective.calendar, overlapAsOf));
+  assert.equal(overlapSpecs.length, 12);
+  const overlapRounds = 50;
+  let overlapChecksum = 0n;
+  let aggregate;
+  for (let round = 0; round < overlapRounds; round += 1) {
+    const result = evaluateWindows(
+      beacon.state.ingest,
+      overlapObjective,
+      beacon.state.policy.exclusions(overlapService),
+      overlapSpecs,
+    );
+    assert.equal(result.windows.length, 12);
+    if (round === 0) {
+      aggregate = { ...result.counters };
+    } else {
+      for (const key of Object.keys(aggregate)) {
+        aggregate[key] += result.counters[key];
+      }
+    }
+    overlapChecksum += BigInt(result.windows[11].traffic.requests)
+      + BigInt(result.windows[11].traffic.errors)
+      + BigInt(result.windows[11].excluded.requests);
+  }
+  // The legacy per-window loops re-walk every contribution once per covering
+  // window; the sweep examines each contribution a single time. Require at least
+  // the headline halving, and prove feed totals still match the legacy walk.
+  assert.ok(aggregate.contributionRows * overlapRounds > 0);
+  assert.ok(
+    aggregate.contributionRows * 2 <= aggregate.repeatedRowExaminations,
+    'repeated contribution examinations must at least halve',
+  );
+  assert.equal(aggregate.windowFeeds, aggregate.repeatedRowExaminations);
+  const reduction = 1 - aggregate.contributionRows / aggregate.repeatedRowExaminations;
+  phase('overlapping-window-sweep', overlapRounds, overlapChecksum.toString(), {
+    windows: overlapSpecs.length,
+    contributionRowsPerRound: aggregate.contributionRows / overlapRounds,
+    legacyExaminationsPerRound: aggregate.repeatedRowExaminations / overlapRounds,
+    sweepFeedsPerRound: aggregate.windowFeeds / overlapRounds,
+    canonicalEncodingsPerRound: aggregate.canonicalEncodings / overlapRounds,
+    legacyRouteScansPerRound: aggregate.repeatedRouteScans / overlapRounds,
+    routeScansPerRound: aggregate.routeScans / overlapRounds,
+    examinationReduction: Number(reduction.toFixed(4)),
+  });
 
   let readChecksum = 0n;
   for (let index = 0; index < reads; index += 1) {

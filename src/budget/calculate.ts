@@ -1,6 +1,8 @@
 import type { IngestIndex } from '../ingest/index.js';
 import { periodFor } from '../policy/calendar.js';
+import type { Interval } from '../policy/calendar.js';
 import type { PolicyIndex } from '../policy/index.js';
+import type { ServiceObjective } from '../policy/model.js';
 import { allowedPpm, PPM } from '../policy/model.js';
 import { evaluateWindows } from '../windows/engine.js';
 import { decimal, hasWindowData, ratio } from '../windows/model.js';
@@ -21,14 +23,8 @@ export function rollingId(duration: number): string {
   return 'rolling:' + duration;
 }
 
-export function calculateBudget(
-  ingest: IngestIndex,
-  policy: PolicyIndex,
-  request: Calculation,
-): BudgetBalance {
-  const { service, asOf, publishedAt, basedOn, sourceRevision, previous } = request;
-  const objective = policy.objectiveAt(service, asOf);
-  const period = periodFor(objective.calendar, asOf);
+/** Budget accounting window plus one rolling window per distinct gate/rule span. */
+export function windowSpecs(objective: ServiceObjective, asOf: number, period: Interval): WindowSpec[] {
   const lengths = new Set<number>([objective.gateShortMs]);
   for (const rule of objective.rules) {
     lengths.add(rule.shortMs);
@@ -42,6 +38,18 @@ export function calculateBudget(
   for (const length of Array.from(lengths).sort((a, b) => a - b)) {
     specs.push({ id: rollingId(length), start: Math.max(0, asOf - length), end: asOf });
   }
+  return specs;
+}
+
+export function calculateBudget(
+  ingest: IngestIndex,
+  policy: PolicyIndex,
+  request: Calculation,
+): BudgetBalance {
+  const { service, asOf, publishedAt, basedOn, sourceRevision, previous } = request;
+  const objective = policy.objectiveAt(service, asOf);
+  const period = periodFor(objective.calendar, asOf);
+  const specs = windowSpecs(objective, asOf, period);
   const { windows, inputRows } = evaluateWindows(ingest, objective, policy.exclusions(service), specs);
   const budget = windows[0]!;
   const ppm = allowedPpm(objective);
