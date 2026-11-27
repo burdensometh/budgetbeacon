@@ -35,8 +35,8 @@ export interface Exchange {
   records: ExchangeRecord[];
 }
 
-const maxExchangeBytes = 32 * 1024 * 1024;
-const maxRecords = 20_000;
+export const maxExchangeBytes = 32 * 1024 * 1024;
+export const maxRecords = 20_000;
 
 function digits(input: unknown, label: string, signed = false): string {
   const value = string(input, label, 80);
@@ -72,7 +72,8 @@ function seedFact(event: JournalEvent): SeedFact {
   return event;
 }
 
-function record(input: unknown): ExchangeRecord {
+/** Validate a portable seed fact, budget checkpoint or receipt-time envelope. */
+export function exchangeRecord(input: unknown): ExchangeRecord {
   const row = object(input, 'exchange record');
   const at = timestamp(row.at, 'record.at');
   if (row.checkpoint !== undefined) {
@@ -86,6 +87,10 @@ function record(input: unknown): ExchangeRecord {
   fields(row, ['at', 'event'], 'exchange record');
   const event = seedFact(journalEvent(row.event));
   return { at, event };
+}
+
+function record(input: unknown): ExchangeRecord {
+  return exchangeRecord(input);
 }
 
 export function readExchange(input: unknown): Exchange {

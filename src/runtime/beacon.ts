@@ -237,6 +237,16 @@ export class Beacon {
     return this.write(() => this.journal.append(event, at));
   }
 
+  /**
+   * Import an already validated journal event with its original receipt time.
+   * The projection re-derives every decision, notice and receipt from the
+   * preceding prefix, so a handoff never publishes a state its evidence cannot
+   * reproduce. Used by the v2 full-handoff exchange.
+   */
+  importJournalEvent(event: JournalEvent, at: number): Promise<Frame> {
+    return this.write(() => this.journal.append(event, at));
+  }
+
   close(): Promise<void> {
     this.accepting = false;
     this.closing ??= this.deliveries.run(() => this.writes.run(() => this.journal.close()));

@@ -109,6 +109,21 @@ node dist/cli.js import-v1 --config budgetbeacon.config.json --input samples/che
 node dist/cli.js snapshot --config budgetbeacon.config.json --output backup.v1.jsonl
 ```
 
+## V2 full-handoff exchange
+
+The v1 exchange is a measurement history: it carries source, objective, observation, incident and exclusion facts plus balance checkpoints, and deliberately omits alert delivery and gate receipts. The v2 exchange keeps that measurement and balance interpretation and adds the full operational handoff so a destination can take over alerting and change control rather than just the arithmetic.
+
+```sh
+node dist/cli.js export-v2 --config budgetbeacon.config.json --output handoff.v2.json
+node dist/cli.js import-v2 --config destination.config.json --input handoff.v2.json
+```
+
+A v2 file uses the same `budgetbeacon.exchange` envelope with `version: 2`. Every `budget.published` frame is still represented as a recomputed balance checkpoint, so the balance explanation is identical to v1 and never trusts a carried total. The remaining frames carry their original journal events, including `delivery.attempted` and `change.issued` receipts.
+
+Import re-derives each checkpoint from the imported facts and replays every delivery and change receipt through the same projection the running service uses. The whole file is validated before anything is published and the destination is written atomically, so a delivery or change receipt that references a notification or budget the preceding records do not produce rejects the entire handoff; no partial target state is ever exposed.
+
+On the destination the handoff preserves delivery semantics. Notices already acknowledged are not re-queued and are not sent again, while their receipts remain available for audit. A notice still in the outbox keeps its attempt count and `nextAt`, so the backlog continues from the next attempt instead of restarting. A change request retried with the same ID returns the original receipt; a changed body still conflicts with HTTP 409. v1 import and export and the older journal archives continue to work unchanged.
+
 Each newline-terminated v1 journal frame has a sequence number, receipt time, parent digest, event body and SHA-256 digest. The single writer synchronizes an append before projecting it. Complete malformed records stop replay. Opening with the writer truncates an unterminated final frame and reports the number of recovered bytes. The journal is append-only and the process keeps indexes in memory. Use a local Linux filesystem that supports hard links and synchronizing directories. A verified snapshot can preserve an entire journal or a chosen `--through` prefix, including pending delivery and gate history. A portable exchange is for measurement histories with arithmetic checkpoints.
 
 Use `decision --id changeId` against a journal that contains deployment requests to reconstruct a receipt, the policy active at its evaluation, the published balance and critical episode references. Use `entry --seq n` to inspect a linked journal entry.
@@ -129,5 +144,5 @@ A writer lock surviving an unclean exit protects the ledger from concurrent writ
 | `src/budget` | `calculateBudget`, `BudgetLedger` and revision reconciliation |
 | `src/alerts` | `AlertLedger`, dual-window evaluation and webhook delivery |
 | `src/changegate` | `decide` and `GateLedger` |
-| `src/journal` | v1 framing, exclusive writer, replay input and archive boundaries |
+| `src/journal` | v1 framing, exclusive writer, replay input, archive boundaries and v1/v2 exchanges |
 | `src/runtime`, `src/http` | `Beacon`, `Projection`, command serialization and HTTP resources |

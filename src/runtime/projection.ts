@@ -31,6 +31,23 @@ export class Projection {
     });
   }
 
+  /**
+   * Replay an exchange checkpoint as the budget frame it becomes on import.
+   * The sequence is the frame the destination journal would append, so the
+   * calculated `basedOn`, fingerprint and alert notices match a real import
+   * exactly. Used only by exchange validation before anything is published.
+   */
+  applyCheckpoint(service: string, asOf: number, at: number, seq: number): BudgetBalance {
+    if (seq !== this.head + 1) {
+      conflict('exchange checkpoint breaks the simulated frame sequence');
+    }
+    const record = this.calculate(service, asOf, at);
+    this.budgets.publish(record);
+    this.alerts.evaluate(record);
+    this.head = seq;
+    return record;
+  }
+
   confirmable(row: Omit<Incident, 'confirmedAt'>): void {
     if (row.fromAlert !== null) {
       this.alerts.episode(row.service, row.fromAlert);

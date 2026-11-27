@@ -40,7 +40,15 @@ export class JournalLock {
     if (this.released) {
       return;
     }
-    await unlink(this.path);
+    // Releasing a lock means leaving no owner file behind. A missing file
+    // already satisfies that, so treat it as released rather than failing.
+    // This also covers journals published into place from a scratch directory,
+    // whose lock lived beside the scratch file rather than the final path.
+    await unlink(this.path).catch((error: unknown) => {
+      if (code(error) !== 'ENOENT') {
+        throw error;
+      }
+    });
     this.released = true;
   }
 }

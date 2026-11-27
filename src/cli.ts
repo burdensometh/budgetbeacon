@@ -11,6 +11,7 @@ import { restoreJournal, snapshotJournal } from './journal/archive.js';
 import { releaseStaleLock } from './journal/lock.js';
 import { traceDetail } from './journal/trace-detail.js';
 import { exportExchange, importExchange } from './journal/v1-exchange.js';
+import { exportExchangeV2, importExchangeV2 } from './journal/v2-exchange.js';
 import { Beacon } from './runtime/beacon.js';
 import { loadConfig } from './runtime/config.js';
 import type { Config } from './runtime/config.js';
@@ -31,6 +32,8 @@ const use = [
   'budgetbeacon audit-window --service id --window id [--revision n] [--after n] [--limit n] [--config path]',
   'budgetbeacon import-v1 --input path [--config path]',
   'budgetbeacon export-v1 --output path [--config path]',
+  'budgetbeacon import-v2 --input path [--config path]',
+  'budgetbeacon export-v2 --output path [--config path]',
   'budgetbeacon snapshot --output path [--through seq] [--config path]',
   'budgetbeacon restore --input path [--config path]',
   'budgetbeacon ingest-file --input path [--batch-size n] [--config path]',
@@ -246,6 +249,19 @@ async function run(args: string[]): Promise<void> {
       options.done();
       await completeReplay(journal);
       print(await exportExchange(journal, output));
+      break;
+    }
+    case 'import-v2': {
+      const input = resolve(options.require('input'));
+      options.done();
+      print(await importExchangeV2(input, journal));
+      break;
+    }
+    case 'export-v2': {
+      const output = resolve(options.require('output'));
+      options.done();
+      await completeReplay(journal);
+      print(await exportExchangeV2(journal, output));
       break;
     }
     case 'snapshot': {
