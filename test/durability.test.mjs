@@ -10,7 +10,7 @@ import { exportExchange, importExchange } from '../dist/journal/v1-exchange.js';
 import { Beacon } from '../dist/runtime/beacon.js';
 import { replay } from '../dist/runtime/replay.js';
 import { receiver } from '../scripts/receiver.mjs';
-import { request, service } from '../scripts/scenario.mjs';
+import { makeExclusion, request, service } from '../scripts/scenario.mjs';
 import { fixture, seed } from './support.mjs';
 
 const worker = fileURLToPath(new URL('child-fault.mjs', import.meta.url));
@@ -91,6 +91,29 @@ test('SIGKILL before gate issuance allows retry with the durable budget and one 
   assert.deepEqual(first, again);
   assert.equal(first.decision.evidence.budgetFingerprint, balance.fingerprint);
   assert.equal(f.beacon.state.gate.list(service, 0, 10).length, 1);
+});
+
+test('SIGKILL before a batch exclusion commit leaves no service seeing any revision', async t => {
+  const f = await fixture(t);
+  await seed(f);
+  const seeded = f.beacon.status().seq;
+  await f.close();
+  // The child publishes the second objective and route, confirms both incidents,
+  // then is killed at the exclusion.beforeCommit boundary before any batch frame.
+  await crash(f.journal, 'exclusion.beforeCommit');
+  await f.open();
+  assert.equal(f.beacon.status().seq, seeded + 4);
+  assert.deepEqual(f.beacon.state.policy.exclusions(service), []);
+  assert.deepEqual(f.beacon.state.policy.exclusions('other'), []);
+  assert.ok(f.beacon.state.policy.incident(service, 'edge-incident'));
+  assert.ok(f.beacon.state.policy.incident('other', 'partner-incident'));
+  const retried = await f.beacon.reviseExclusionBatch([
+    makeExclusion(),
+    makeExclusion({ service: 'other', incidentId: 'partner-incident', sources: ['foreign'] }),
+  ]);
+  assert.deepEqual(retried.frames, [seeded + 5, seeded + 6]);
+  assert.equal(f.beacon.state.policy.exclusions(service).length, 1);
+  assert.equal(f.beacon.state.policy.exclusions('other').length, 1);
 });
 
 test('SIGKILL after receiver acceptance resends the same idempotency key without duplicating the receiver record', async t => {

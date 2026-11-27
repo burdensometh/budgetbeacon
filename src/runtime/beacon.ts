@@ -13,7 +13,8 @@ import type { Observation, SourceRoute } from '../ingest/model.js';
 import type { JournalEvent } from '../journal/events.js';
 import type { Frame } from '../journal/format.js';
 import { Journal } from '../journal/store.js';
-import type { ExclusionInput, Incident, ServiceObjective } from '../policy/model.js';
+import type { Exclusion, ExclusionInput, Incident, ServiceObjective } from '../policy/model.js';
+import { incidentKey, PolicyIndex } from '../policy/index.js';
 import { evaluateBatch } from './evaluations.js';
 import type { EvaluationBatchInput } from './evaluations.js';
 import { Projection } from './projection.js';
@@ -150,6 +151,53 @@ export class Beacon {
       const record = { ...input, recordedAt: now };
       await this.journal.append({ kind: 'exclusion.revised', data: record }, now);
       return record;
+    });
+  }
+
+  /**
+   * Commit several exclusion revisions across services as one transaction.
+   * Every input is validated (incident confirmation, contiguous revisions and
+   * source ownership) before any frame is written, and the frames themselves go
+   * out in a single journal write, so a conflict or failure leaves no service
+   * observing any part of the submission. Retries repeat only durable work.
+   */
+  reviseExclusionBatch(inputs: readonly ExclusionInput[]) {
+    return this.write(async () => {
+      const identities = new Set<string>();
+      for (const input of inputs) {
+        const identity = incidentKey(input.service, input.incidentId) + ':' + input.revision;
+        if (identities.has(identity)) {
+          conflict('exclusions contains duplicate ' + identity);
+        }
+        identities.add(identity);
+      }
+      const now = this.now();
+      const staging = new Map<string, Exclusion[]>();
+      const records: Exclusion[] = [];
+      for (const input of inputs) {
+        const current = this.state.policy.previewExclusion(input, staging);
+        if (current) {
+          records.push(current);
+          continue;
+        }
+        this.state.validateScope(input);
+        records.push({ ...input, recordedAt: now });
+      }
+      const additions = PolicyIndex.stagedCount(staging);
+      if (additions === 0) {
+        return { count: inputs.length, frames: [] as number[], revisions: records };
+      }
+      const pending = records.filter(record =>
+        staging.get(incidentKey(record.service, record.incidentId))
+          ?.some(row => row.revision === record.revision),
+      );
+      await this.boundary('exclusion.beforeCommit', pending.map(row =>
+        incidentKey(row.service, row.incidentId) + ':' + row.revision,
+      ).join(','));
+      const frames = await this.journal.appendBatch(
+        pending.map(data => ({ event: { kind: 'exclusion.revised' as const, data }, at: now })),
+      );
+      return { count: inputs.length, frames: frames.map(frame => frame.seq), revisions: records };
     });
   }
 

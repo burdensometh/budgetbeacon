@@ -3,6 +3,7 @@ export const faultPoints = [
   'alert.beforeSend',
   'alert.afterSend',
   'gate.beforeIssue',
+  'exclusion.beforeCommit',
 ] as const;
 
 export type FaultPoint = (typeof faultPoints)[number];

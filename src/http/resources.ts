@@ -9,7 +9,7 @@ import { observationBatch, sourceRoute } from '../ingest/model.js';
 import { digest } from '../journal/events.js';
 import { traceDetail } from '../journal/trace-detail.js';
 import { incidentImpact } from '../policy/impact.js';
-import { exclusionInput, incidentInput, objective } from '../policy/model.js';
+import { exclusionBatchInput, exclusionInput, incidentInput, objective } from '../policy/model.js';
 import type { Beacon } from '../runtime/beacon.js';
 import { evaluationBatchInput } from '../runtime/evaluations.js';
 import { gateProof } from '../runtime/gate-proof.js';
@@ -265,6 +265,10 @@ export function resources(beacon: Beacon, options: ApiOptions): Resource {
         return ok(await beacon.confirmIncident(incidentInput(await body(context))));
       case 'exclusions':
         method(context, 'POST');
+        if (path.length === 3 && path[2] === 'batch') {
+          query.allow();
+          return ok(await beacon.reviseExclusionBatch(exclusionBatchInput(await body(context))));
+        }
         exactPath(path, 2);
         query.allow();
         return ok(await beacon.reviseExclusion(exclusionInput(await body(context))));

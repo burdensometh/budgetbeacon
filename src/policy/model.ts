@@ -1,6 +1,9 @@
 import { DAY, timestamp, timeSpan } from '../core/time.js';
 import { choice, fields, id, integer, list, number, object, string, unique } from '../core/validation.js';
+import { key } from '../core/identity.js';
 import { invalid } from '../core/errors.js';
+
+export const maxExclusionBatch = 100;
 
 export const PPM = 1_000_000;
 
@@ -175,4 +178,16 @@ export function exclusionInput(input: unknown): ExclusionInput {
 export function exclusion(input: unknown): Exclusion {
   const { recordedAt, ...rest } = object(input, 'exclusion');
   return { ...exclusionInput(rest), recordedAt: timestamp(recordedAt, 'exclusion.recordedAt') };
+}
+
+export function exclusionBatchInput(input: unknown): ExclusionInput[] {
+  const data = object(input, 'body');
+  fields(data, ['exclusions'], 'body');
+  const rows = list(data.exclusions, 'exclusions', maxExclusionBatch);
+  if (rows.length === 0) {
+    invalid('exclusions must be a nonempty list');
+  }
+  const parsed = rows.map(row => exclusionInput(row));
+  unique(parsed, row => key(row.service, row.incidentId, row.revision), 'exclusions');
+  return parsed;
 }

@@ -105,9 +105,23 @@ export class PolicyIndex {
   }
 
   prepareExclusion(input: Omit<Exclusion, 'recordedAt'>): Exclusion | undefined {
+    return this.previewExclusion(input, new Map());
+  }
+
+  /**
+   * Validate one revision against the durable index plus the other revisions
+   * staged in the same submission. The staging map mirrors `revisions` and is
+   * mutated in place so a batch can verify contiguous revisions across its own
+   * entries without touching the durable state.
+   */
+  previewExclusion(input: Omit<Exclusion, 'recordedAt'>, staging: Map<string, Exclusion[]>): Exclusion | undefined {
     this.incident(input.service, input.incidentId);
-    const history = this.revisions.get(incidentKey(input.service, input.incidentId)) ?? [];
-    const current = history[input.revision - 1];
+    const identity = incidentKey(input.service, input.incidentId);
+    const durable = this.revisions.get(identity) ?? [];
+    const staged = staging.get(identity) ?? [];
+    const current = input.revision <= durable.length
+      ? durable[input.revision - 1]
+      : staged[input.revision - durable.length - 1];
     if (current) {
       const { recordedAt: _, ...previous } = current;
       if (!equal(input, previous)) {
@@ -115,10 +129,21 @@ export class PolicyIndex {
       }
       return current;
     }
-    if (input.revision !== history.length + 1 || (input.revision === 1 && input.state === 'revoked')) {
+    if (input.revision !== durable.length + staged.length + 1
+      || (input.revision === 1 && input.state === 'revoked')) {
       conflict('exclusion requires an initial active revision and contiguous revisions');
     }
+    staging.set(identity, [...staged, { ...input, recordedAt: 0 }]);
     return undefined;
+  }
+
+  /** Number of new revisions accumulated in a batch staging map. */
+  static stagedCount(staging: Map<string, Exclusion[]>): number {
+    let total = 0;
+    for (const rows of staging.values()) {
+      total += rows.length;
+    }
+    return total;
   }
 
   revise(row: Exclusion, revision: number): void {

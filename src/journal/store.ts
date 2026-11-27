@@ -145,6 +145,43 @@ export class Journal {
     }
   }
 
+  /**
+   * Atomically append a chain of frames. All frames share one write and one
+   * fsync, so a crash exposes either the whole chain or none of it. Each frame
+   * is projected only after the combined payload has been persisted.
+   */
+  async appendBatch(events: ReadonlyArray<{ event: JournalEvent; at: number }>): Promise<Frame[]> {
+    if (this.failed || this.closing) {
+      unavailable('journal needs to reopen before accepting a write');
+    }
+    if (events.length === 0) {
+      return [];
+    }
+    const frames: Frame[] = [];
+    let head = this.current;
+    for (const entry of events) {
+      const frame = sealFrame(head, entry.event, entry.at);
+      frames.push(frame);
+      head = { seq: frame.seq, at: frame.at, digest: frame.digest };
+    }
+    const payload = Buffer.concat(frames.map(encodeFrame));
+    try {
+      const { bytesWritten } = await this.file.write(payload);
+      if (bytesWritten !== payload.length) {
+        throw new Error('incomplete journal write');
+      }
+      await this.file.sync();
+      for (const frame of frames) {
+        this.apply(frame);
+        this.current = { seq: frame.seq, at: frame.at, digest: frame.digest };
+      }
+      return frames;
+    } catch (error) {
+      this.failed = true;
+      throw new BeaconError('journal_unavailable', 'journal write requires recovery: ' + explain(error), 503);
+    }
+  }
+
   close(): Promise<void> {
     this.closing ??= this.finish();
     return this.closing;

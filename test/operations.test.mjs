@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Webhook } from '../dist/alerts/delivery.js';
 import { receiver } from '../scripts/receiver.mjs';
-import { epoch, makeExclusion, makeIncident, minute, objective, probe, request, service } from '../scripts/scenario.mjs';
+import { epoch, makeExclusion, makeIncident, minute, objective, probe, request, service, source } from '../scripts/scenario.mjs';
 import { fixture, seed } from './support.mjs';
 
 test('budget publication, notification, exemption and deployment decision share replayable evidence', async t => {
@@ -110,4 +110,49 @@ test('malformed HTTP inputs preserve journal head', async t => {
   await f.call('services/checkout/observations?start=2026-02-30T00%3A00%3A00Z', undefined, { status: 400 });
   await f.call('services/checkout/observations?unrecognized=1', undefined, { status: 400 });
   assert.equal(f.beacon.status().seq, 0);
+});
+
+test('exclusion batch endpoint commits across services and rejects any conflict atomically', async t => {
+  const f = await fixture(t);
+  await seed(f);
+  await f.beacon.publishObjective(objective({ service: 'other' }));
+  await f.beacon.routeSource(source('foreign', { service: 'other' }));
+  await f.beacon.confirmIncident(makeIncident());
+  await f.beacon.confirmIncident({ service: 'other', id: 'partner-incident', confirmedBy: 'operator', fromAlert: null, note: 'Partner outage' });
+  await f.listen();
+  const head = f.beacon.status().seq;
+  const result = await f.call('exclusions/batch', { exclusions: [
+    makeExclusion(),
+    makeExclusion({ service: 'other', incidentId: 'partner-incident', sources: ['foreign'] }),
+  ] });
+  assert.equal(result.count, 2);
+  assert.deepEqual(result.frames, [head + 1, head + 2]);
+  assert.equal(result.revisions.length, 2);
+  assert.equal(f.beacon.status().seq, head + 2);
+
+  await f.call('exclusions/batch', { exclusions: [makeExclusion()] });
+  assert.equal(f.beacon.status().seq, head + 2);
+
+  await f.call('exclusions/batch', { exclusions: [] }, { status: 400 });
+  await f.call('exclusions/batch', { exclusions: [makeExclusion()] }, { method: 'PUT', status: 405 });
+  await f.call('exclusions/batch', { rows: [] }, { status: 400 });
+  await f.call('exclusions/batch', { exclusions: [
+    makeExclusion({ revision: 2, state: 'revoked' }),
+    makeExclusion({ service: 'other', incidentId: 'partner-incident', revision: 2, state: 'revoked', sources: ['foreign'] }),
+  ] });
+  assert.equal(f.beacon.status().seq, head + 4);
+
+  await f.call('exclusions/batch', { exclusions: [
+    makeExclusion({ revision: 3, reason: 'still valid' }),
+    makeExclusion({ service: 'other', incidentId: 'partner-incident', revision: 3, sources: ['edge'] }),
+  ] }, { status: 409 });
+  assert.equal(f.beacon.status().seq, head + 4);
+  assert.deepEqual((await f.call('services/checkout/incidents/edge-incident/exclusions')).revisions.map(row => row.revision), [1, 2]);
+  assert.deepEqual((await f.call('services/other/incidents/partner-incident/exclusions')).revisions.map(row => row.revision), [1, 2]);
+
+  await f.close();
+  await f.open();
+  assert.equal(f.beacon.status().seq, head + 4);
+  assert.equal(f.beacon.state.policy.exclusions(service).length, 1);
+  assert.equal(f.beacon.state.policy.exclusions('other').length, 1);
 });
