@@ -7,12 +7,12 @@ export function incidentKey(service: string, incidentId: string): string {
 }
 
 export class PolicyIndex {
-  private readonly contracts = new Map<string, ServiceObjective[]>();
-  private readonly incidents = new Map<string, Incident>();
-  private readonly claimedAlerts = new Map<string, string>();
-  private readonly revisions = new Map<string, Exclusion[]>();
-  private readonly exclusionsByService = new Map<string, Map<string, Exclusion>>();
-  private readonly serviceExclusionRevision = new Map<string, number>();
+  private contracts = new Map<string, ServiceObjective[]>();
+  private incidents = new Map<string, Incident>();
+  private claimedAlerts = new Map<string, string>();
+  private revisions = new Map<string, Exclusion[]>();
+  private exclusionsByService = new Map<string, Map<string, Exclusion>>();
+  private serviceExclusionRevision = new Map<string, number>();
 
   prepareObjective(row: ServiceObjective): boolean {
     const history = this.contracts.get(row.service) ?? [];
@@ -147,4 +147,35 @@ export class PolicyIndex {
   exclusionRevision(service: string): number {
     return this.serviceExclusionRevision.get(service) ?? 0;
   }
+
+  snapshot(): PolicySnapshot {
+    return {
+      contracts: structuredClone(this.contracts),
+      incidents: structuredClone(this.incidents),
+      claimedAlerts: new Map(this.claimedAlerts),
+      revisions: structuredClone(this.revisions),
+      exclusionsByService: structuredClone(this.exclusionsByService),
+      serviceExclusionRevision: new Map(this.serviceExclusionRevision),
+    };
+  }
+
+  static restore(snapshot: PolicySnapshot): PolicyIndex {
+    const index = new PolicyIndex();
+    index.contracts = structuredClone(snapshot.contracts);
+    index.incidents = structuredClone(snapshot.incidents);
+    index.claimedAlerts = new Map(snapshot.claimedAlerts);
+    index.revisions = structuredClone(snapshot.revisions);
+    index.exclusionsByService = structuredClone(snapshot.exclusionsByService);
+    index.serviceExclusionRevision = new Map(snapshot.serviceExclusionRevision);
+    return index;
+  }
+}
+
+export interface PolicySnapshot {
+  contracts: Map<string, ServiceObjective[]>;
+  incidents: Map<string, Incident>;
+  claimedAlerts: Map<string, string>;
+  revisions: Map<string, Exclusion[]>;
+  exclusionsByService: Map<string, Map<string, Exclusion>>;
+  serviceExclusionRevision: Map<string, number>;
 }

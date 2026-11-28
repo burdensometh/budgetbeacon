@@ -1,22 +1,27 @@
 import { AlertLedger } from '../alerts/ledger.js';
+import type { AlertSnapshot } from '../alerts/ledger.js';
 import { calculateBudget } from '../budget/calculate.js';
 import { BudgetLedger } from '../budget/ledger.js';
+import type { BudgetSnapshot } from '../budget/ledger.js';
 import type { BudgetBalance } from '../budget/model.js';
 import { decide } from '../changegate/decide.js';
 import { GateLedger } from '../changegate/ledger.js';
+import type { GateSnapshot } from '../changegate/ledger.js';
 import { conflict } from '../core/errors.js';
 import { equal } from '../core/identity.js';
 import { IngestIndex } from '../ingest/index.js';
+import type { IngestSnapshot } from '../ingest/index.js';
 import type { Frame } from '../journal/format.js';
 import { PolicyIndex } from '../policy/index.js';
+import type { PolicySnapshot } from '../policy/index.js';
 import type { Exclusion, Incident } from '../policy/model.js';
 
 export class Projection {
-  readonly ingest = new IngestIndex();
-  readonly policy = new PolicyIndex();
-  readonly budgets = new BudgetLedger();
-  readonly alerts = new AlertLedger();
-  readonly gate = new GateLedger();
+  ingest = new IngestIndex();
+  policy = new PolicyIndex();
+  budgets = new BudgetLedger();
+  alerts = new AlertLedger();
+  gate = new GateLedger();
   sourceRevision = 0;
   private head = 0;
 
@@ -122,4 +127,38 @@ export class Projection {
     this.budgets.publish(record);
     this.alerts.evaluate(record);
   }
+
+  snapshot(): ProjectionSnapshot {
+    return {
+      ingest: this.ingest.snapshot(),
+      policy: this.policy.snapshot(),
+      budgets: this.budgets.snapshot(),
+      alerts: this.alerts.snapshot(),
+      gate: this.gate.snapshot(),
+      sourceRevision: this.sourceRevision,
+      head: this.head,
+    };
+  }
+
+  static restore(snapshot: ProjectionSnapshot): Projection {
+    const projection = new Projection();
+    projection.ingest = IngestIndex.restore(snapshot.ingest);
+    projection.policy = PolicyIndex.restore(snapshot.policy);
+    projection.budgets = BudgetLedger.restore(snapshot.budgets);
+    projection.alerts = AlertLedger.restore(snapshot.alerts);
+    projection.gate = GateLedger.restore(snapshot.gate);
+    projection.sourceRevision = snapshot.sourceRevision;
+    projection.head = snapshot.head;
+    return projection;
+  }
+}
+
+export interface ProjectionSnapshot {
+  ingest: IngestSnapshot;
+  policy: PolicySnapshot;
+  budgets: BudgetSnapshot;
+  alerts: AlertSnapshot;
+  gate: GateSnapshot;
+  sourceRevision: number;
+  head: number;
 }

@@ -6,6 +6,7 @@ import { performance } from 'node:perf_hooks';
 import { ManualClock } from '../dist/core/time.js';
 import { Beacon } from '../dist/runtime/beacon.js';
 import { replay } from '../dist/runtime/replay.js';
+import { replayCache } from '../dist/runtime/replay-cache.js';
 import { epoch, objective, probe, source } from './scenario.mjs';
 
 function scale(variable, fallback, min, max) {
@@ -74,10 +75,37 @@ try {
   const expectedHead = beacon.status().digest;
   await beacon.close();
   beacon = undefined;
+  replayCache.reset();
   const { journal: observed, projection } = await replay(journal, { limit: 0, after: 0 });
   assert.equal(observed.head.digest, expectedHead);
   assert.equal(projection.ingest.count('svc-0'), points + frames);
-  phase('verify-and-replay-history', observed.head.seq, observed.head.digest, { bytes: observed.validBytes });
+  const warmStats = replayCache.getStats();
+  phase('verify-and-replay-history', observed.head.seq, observed.head.digest, {
+    bytes: observed.validBytes,
+    framesParsed: warmStats.framesParsed,
+    cache: warmStats,
+  });
+
+  // Ten repeated reads of the same proven prefix. The cache must hold so only the first read pays
+  // any parsing cost; the remaining nine parse zero frames.
+  const repeatReads = Number(process.env.BENCH_REPEAT_READS ?? 10);
+  const before = replayCache.getStats();
+  let repeatedDigest = null;
+  for (let index = 0; index < repeatReads; index += 1) {
+    const again = await replay(journal, { limit: 0, after: 0 });
+    assert.equal(again.journal.head.digest, expectedHead);
+    repeatedDigest = again.journal.head.digest;
+  }
+  const after = replayCache.getStats();
+  phase('repeat-prefix-reads', repeatReads, repeatedDigest, {
+    cacheLimit: after.limit,
+    cacheEntries: after.entries,
+    hits: after.hits - before.hits,
+    misses: after.misses - before.misses,
+    evictions: after.evictions,
+    invalidations: after.invalidations,
+    framesParsed: after.framesParsed - before.framesParsed,
+  });
   console.log(JSON.stringify({ services: serviceCount, pointsPerService: points, historyBatches: frames, summaries }, null, 2));
 } finally {
   await beacon?.close();

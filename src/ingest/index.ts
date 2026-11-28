@@ -49,14 +49,14 @@ export interface ObservationPage {
 }
 
 export class IngestIndex {
-  private readonly routes = new Map<string, SourceRoute[]>();
-  private readonly observations = new Map<string, RecordedObservation>();
-  private readonly arrival = new WeakMap<RecordedObservation, number>();
-  private readonly bySource = new Map<string, RecordedObservation[]>();
-  private readonly services = new Map<string, StreamIndex>();
-  private readonly watermarks = new Map<string, Watermark>();
-  private readonly newestBySource = new Map<string, number>();
-  private readonly revisions = new Map<string, number>();
+  private routes = new Map<string, SourceRoute[]>();
+  private observations = new Map<string, RecordedObservation>();
+  private arrival = new Map<RecordedObservation, number>();
+  private bySource = new Map<string, RecordedObservation[]>();
+  private services = new Map<string, StreamIndex>();
+  private watermarks = new Map<string, Watermark>();
+  private newestBySource = new Map<string, number>();
+  private revisions = new Map<string, number>();
 
   prepareRoute(route: SourceRoute): boolean {
     const revisions = this.routes.get(route.source) ?? [];
@@ -268,6 +268,46 @@ export class IngestIndex {
     }
     return { service, revision: this.serviceRevision(service), rows, next };
   }
+
+  /** Plain, deeply detached state used by the replay prefix cache. */
+  snapshot(): IngestSnapshot {
+    return {
+      routes: structuredClone(this.routes),
+      observations: structuredClone(this.observations),
+      arrival: new Map(Array.from(this.arrival.entries(), ([row, order]) => [observationKey(row.observation), order])),
+      bySource: structuredClone(this.bySource),
+      services: structuredClone(this.services),
+      watermarks: structuredClone(this.watermarks),
+      newestBySource: new Map(this.newestBySource),
+      revisions: new Map(this.revisions),
+    };
+  }
+
+  static restore(snapshot: IngestSnapshot): IngestIndex {
+    const index = new IngestIndex();
+    index.routes = structuredClone(snapshot.routes);
+    index.observations = structuredClone(snapshot.observations);
+    index.arrival = new Map(
+      Array.from(snapshot.arrival.entries(), ([identity, order]) => [index.observations.get(identity)!, order]),
+    );
+    index.bySource = structuredClone(snapshot.bySource);
+    index.services = structuredClone(snapshot.services);
+    index.watermarks = structuredClone(snapshot.watermarks);
+    index.newestBySource = new Map(snapshot.newestBySource);
+    index.revisions = new Map(snapshot.revisions);
+    return index;
+  }
+}
+
+export interface IngestSnapshot {
+  routes: Map<string, SourceRoute[]>;
+  observations: Map<string, RecordedObservation>;
+  arrival: Map<string, number>;
+  bySource: Map<string, RecordedObservation[]>;
+  services: Map<string, StreamIndex>;
+  watermarks: Map<string, Watermark>;
+  newestBySource: Map<string, number>;
+  revisions: Map<string, number>;
 }
 
 function advanceWatermark(previous: Watermark | undefined, row: Observation): Watermark {

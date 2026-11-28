@@ -10,12 +10,12 @@ export interface NoticeView {
 }
 
 export class AlertLedger {
-  private readonly serviceStatus = new Map<string, Map<string, AlertStatus>>();
-  private readonly episodes = new Map<string, AlertEpisode>();
-  private readonly notices = new Map<string, AlertNotice>();
-  private readonly attempts = new Map<string, DeliveryAttempt[]>();
-  private readonly pending = new Map<string, PendingNotice>();
-  private readonly blockedByOpen = new Map<string, string>();
+  private serviceStatus = new Map<string, Map<string, AlertStatus>>();
+  private episodes = new Map<string, AlertEpisode>();
+  private notices = new Map<string, AlertNotice>();
+  private attempts = new Map<string, DeliveryAttempt[]>();
+  private pending = new Map<string, PendingNotice>();
+  private blockedByOpen = new Map<string, string>();
 
   evaluate(budget: BudgetBalance): void {
     const status = this.serviceStatus.get(budget.service) ?? new Map<string, AlertStatus>();
@@ -113,4 +113,35 @@ export class AlertLedger {
   outbox(service?: string): PendingNotice[] {
     return Array.from(this.pending.values()).filter(row => service === undefined || service === row.notice.evidence.service);
   }
+
+  snapshot(): AlertSnapshot {
+    return {
+      serviceStatus: structuredClone(this.serviceStatus),
+      episodes: structuredClone(this.episodes),
+      notices: structuredClone(this.notices),
+      attempts: structuredClone(this.attempts),
+      pending: structuredClone(this.pending),
+      blockedByOpen: new Map(this.blockedByOpen),
+    };
+  }
+
+  static restore(snapshot: AlertSnapshot): AlertLedger {
+    const ledger = new AlertLedger();
+    ledger.serviceStatus = structuredClone(snapshot.serviceStatus);
+    ledger.episodes = structuredClone(snapshot.episodes);
+    ledger.notices = structuredClone(snapshot.notices);
+    ledger.attempts = structuredClone(snapshot.attempts);
+    ledger.pending = structuredClone(snapshot.pending);
+    ledger.blockedByOpen = new Map(snapshot.blockedByOpen);
+    return ledger;
+  }
+}
+
+export interface AlertSnapshot {
+  serviceStatus: Map<string, Map<string, AlertStatus>>;
+  episodes: Map<string, AlertEpisode>;
+  notices: Map<string, AlertNotice>;
+  attempts: Map<string, DeliveryAttempt[]>;
+  pending: Map<string, PendingNotice>;
+  blockedByOpen: Map<string, string>;
 }

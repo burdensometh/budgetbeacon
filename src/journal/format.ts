@@ -7,6 +7,7 @@ import type { JournalEvent } from './events.js';
 
 export const maxFrameBytes = 8 * 1024 * 1024;
 export const journalDomain = 'budgetbeacon/journal/v1';
+export const rawFrameDomain = 'budgetbeacon/raw-frame/v1';
 
 export interface ChainHead {
   seq: number;
@@ -45,6 +46,15 @@ export function encodeFrame(frame: Frame): Buffer {
     invalid('entry exceeds the v1 journal frame size');
   }
   return line;
+}
+
+/**
+ * Cheap integrity tag over the exact on-disk bytes of one newline-terminated frame. Unlike the
+ * frame digest this never parses JSON, so cached prefixes can be re-proven on every read at the
+ * cost of hashing raw bytes alone.
+ */
+export function rawFrameHash(line: Buffer): string {
+  return hash(rawFrameDomain, line.toString('latin1'));
 }
 
 const decoder = new TextDecoder('utf-8', { fatal: true });

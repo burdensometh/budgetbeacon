@@ -8,8 +8,8 @@ export interface IndexedDecision {
 }
 
 export class GateLedger {
-  private readonly decisions = new Map<string, IndexedDecision>();
-  private readonly byService = new Map<string, IndexedDecision[]>();
+  private decisions = new Map<string, IndexedDecision>();
+  private byService = new Map<string, IndexedDecision[]>();
 
   get(id: string): IndexedDecision {
     const row = this.decisions.get(id);
@@ -41,4 +41,20 @@ export class GateLedger {
   list(service: string, after: number, limit: number): IndexedDecision[] {
     return (this.byService.get(service) ?? []).filter(row => row.entry > after).slice(0, limit);
   }
+
+  snapshot(): GateSnapshot {
+    return { decisions: structuredClone(this.decisions), byService: structuredClone(this.byService) };
+  }
+
+  static restore(snapshot: GateSnapshot): GateLedger {
+    const ledger = new GateLedger();
+    ledger.decisions = structuredClone(snapshot.decisions);
+    ledger.byService = structuredClone(snapshot.byService);
+    return ledger;
+  }
+}
+
+export interface GateSnapshot {
+  decisions: Map<string, IndexedDecision>;
+  byService: Map<string, IndexedDecision[]>;
 }

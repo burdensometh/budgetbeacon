@@ -12,8 +12,8 @@ export interface BalanceSummary {
 }
 
 export class BudgetLedger {
-  private readonly byService = new Map<string, BudgetBalance[]>();
-  private readonly byFingerprint = new Map<string, BudgetBalance>();
+  private byService = new Map<string, BudgetBalance[]>();
+  private byFingerprint = new Map<string, BudgetBalance>();
 
   latest(service: string): BudgetBalance | undefined {
     return this.byService.get(service)?.at(-1);
@@ -62,4 +62,23 @@ export class BudgetLedger {
       freeze: row.freeze?.fingerprint ?? null,
     }));
   }
+
+  snapshot(): BudgetSnapshot {
+    return { byService: structuredClone(this.byService) };
+  }
+
+  static restore(snapshot: BudgetSnapshot): BudgetLedger {
+    const ledger = new BudgetLedger();
+    ledger.byService = structuredClone(snapshot.byService);
+    for (const history of ledger.byService.values()) {
+      for (const balance of history) {
+        ledger.byFingerprint.set(balance.fingerprint, balance);
+      }
+    }
+    return ledger;
+  }
+}
+
+export interface BudgetSnapshot {
+  byService: Map<string, BudgetBalance[]>;
 }
