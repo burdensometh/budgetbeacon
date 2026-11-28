@@ -1,9 +1,8 @@
 import type { BudgetBalance } from '../budget/model.js';
 import type { IngestIndex } from '../ingest/index.js';
-import { contributions } from '../windows/contributions.js';
-import type { Contribution } from '../windows/contributions.js';
+import { ContributionContract } from '../windows/contract.js';
 import type { BurnWindow } from '../windows/model.js';
-import { ExclusionIndex } from './intervals.js';
+import type { Contribution } from '../windows/contributions.js';
 import type { Exclusion, Incident } from './model.js';
 
 interface ImpactAmount {
@@ -81,19 +80,27 @@ function affectedContributions(
   exclusion: Exclusion,
   exclusions: readonly Exclusion[],
 ): ImpactBySource[] {
-  const scopes = new ExclusionIndex([exclusion], window);
-  const other = new ExclusionIndex(exclusions.filter(row => row.incidentId !== exclusion.incidentId), window);
-  const start = Math.min(...budget.windows.map(row => row.start));
-  const slice = ingest.slice(budget.service, start, budget.asOf);
+  // The same selected contributions the budget and audit entries use; only the
+  // exemption scopes differ. scopedTo never re-slices or re-selects a row.
+  const base = ContributionContract.forBudget(
+    ingest,
+    budget.service,
+    budget.objective.maxGapMs,
+    budget.windows,
+    budget.asOf,
+    exclusions,
+  );
+  const own = base.scopedTo([exclusion]);
+  const others = base.scopedTo(exclusions.filter(row => row.incidentId !== exclusion.incidentId));
   const affected = new Map<string, ImpactBySource>();
-  for (const row of contributions(slice, budget.objective.maxGapMs)) {
-    if (!scopes.excludes(row.source, row.at)) {
+  for (const row of base.inWindow(window)) {
+    if (!own.isExcluded(row.source, row.at, window)) {
       continue;
     }
     const source = affected.get(row.source) ?? { source: row.source, covered: empty(), shared: empty() };
     const measured = quantity(row);
     add(source.covered, measured);
-    if (other.excludes(row.source, row.at)) {
+    if (others.isExcluded(row.source, row.at, window)) {
       add(source.shared, measured);
     }
     affected.set(row.source, source);

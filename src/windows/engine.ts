@@ -3,15 +3,10 @@ import { canonical, indexAtOrAfter } from '../core/identity.js';
 import type { IngestIndex } from '../ingest/index.js';
 import type { Exclusion, ServiceObjective } from '../policy/model.js';
 import { allowedPpm } from '../policy/model.js';
-import { ExclusionIndex } from '../policy/intervals.js';
-import { contributions } from './contributions.js';
-import type { Contribution } from './contributions.js';
+import { ContributionContract } from './contract.js';
+import type { MarkedContribution } from './contract.js';
 import { burnRate, decimal } from './model.js';
 import type { BurnWindow, WindowQuality, WindowSpec } from './model.js';
-
-interface MarkedContribution extends Contribution {
-  excluded: boolean;
-}
 
 export interface WindowEvaluation {
   windows: BurnWindow[];
@@ -27,16 +22,19 @@ export function evaluateWindows(
   if (specs.length === 0) {
     return { windows: [], inputRows: 0 };
   }
-  const start = Math.min(...specs.map(row => row.start));
   const end = Math.max(...specs.map(row => row.end));
-  const slice = ingest.slice(contract.service, start, end);
-  const exclusionIndex = new ExclusionIndex(exclusions, { start, end });
-  const rows: MarkedContribution[] = contributions(slice, contract.maxGapMs).map(row => ({
-    ...row,
-    excluded: exclusionIndex.excludes(row.source, row.at),
-  }));
+  // One shared selection and exemption contract for every window in this budget.
+  const selection = ContributionContract.forBudget(
+    ingest,
+    contract.service,
+    contract.maxGapMs,
+    specs,
+    end,
+    exclusions,
+  );
   const routes = ingest.sourceHistory();
   const windows = specs.map(spec => {
+    const rows = selection.inWindow(spec);
     const left = indexAtOrAfter(rows, spec.start, row => row.at);
     const right = indexAtOrAfter(rows, spec.end, row => row.at);
     const sources = new Map<string, string>();
@@ -46,12 +44,13 @@ export function evaluateWindows(
       }
     }
     const expected = Array.from(sources)
-      .filter(([source, service]) => service === contract.service && !exclusionIndex.excludes(source, spec.end - 1))
+      .filter(([source, service]) => service === contract.service &&
+        !selection.isExcluded(source, spec.end - 1, spec))
       .map(([source]) => source)
       .sort();
     return accumulate(rows, left, right, spec, expected, contract);
   });
-  return { windows, inputRows: slice.inputCount };
+  return { windows, inputRows: selection.inputRows };
 }
 
 function accumulate(

@@ -1,16 +1,22 @@
 import { missing } from '../core/errors.js';
 import type { BudgetBalance } from '../budget/model.js';
 import type { IngestIndex } from '../ingest/index.js';
-import { ExclusionIndex } from '../policy/intervals.js';
 import type { Exclusion } from '../policy/model.js';
-import type { RecordedObservation } from '../ingest/model.js';
-import { contributions } from './contributions.js';
-import type { Contribution } from './contributions.js';
+import { ContributionContract } from './contract.js';
+import type { ObservedContribution } from './contract.js';
 import type { BurnWindow } from './model.js';
 import { continuityReport } from './continuity.js';
 import type { ContinuityReport } from './continuity.js';
 
-export interface AuditedContribution extends Contribution {
+export interface AuditedContribution {
+  at: number;
+  source: string;
+  observationId: string;
+  predecessorId: string | null;
+  total: number;
+  bad: number;
+  state: 'measured' | 'anchor' | 'reset' | 'invalid' | 'gap';
+  wrapped: boolean;
   receivedAt: number;
   routeEffectiveAt: number;
   excluded: boolean;
@@ -26,21 +32,20 @@ export interface WindowAudit {
   continuity: ContinuityReport;
 }
 
-function containsSpan(row: Exclusion, source: string, at: number): boolean {
+function activeSpan(row: Exclusion, source: string, at: number): boolean {
   return row.state === 'active' &&
     row.start <= at && at < row.end &&
     (row.sources === null || row.sources.includes(source));
 }
 
-function explain(
-  row: Contribution,
-  input: RecordedObservation,
-  index: ExclusionIndex,
-  exclusions: readonly Exclusion[],
-): AuditedContribution {
-  const excluded = index.excludes(row.source, row.at);
+function explain(entry: ObservedContribution, window: BurnWindow, exclusions: readonly Exclusion[],
+  contract: ContributionContract): AuditedContribution {
+  const { row, input } = entry;
+  // The verdict comes from the shared contract; incident attribution is the
+  // evidence for that verdict and is derived from the same active spans.
+  const excluded = contract.isExcluded(row.source, row.at, window);
   const incidents = excluded
-    ? exclusions.filter(entry => containsSpan(entry, row.source, row.at)).map(entry => entry.incidentId)
+    ? exclusions.filter(scope => activeSpan(scope, row.source, row.at)).map(scope => scope.incidentId)
     : [];
   return {
     ...row,
@@ -65,20 +70,23 @@ export function auditWindow(
     missing('budget does not contain the selected window');
   }
   // Reconstruct from the same earliest bound used in multi-window evaluation.
-  const start = Math.min(...budget.windows.map(row => row.start));
-  const input = ingest.slice(budget.service, start, budget.asOf);
-  const index = new ExclusionIndex(exclusions, window);
+  const contract = ContributionContract.forBudget(
+    ingest,
+    budget.service,
+    budget.objective.maxGapMs,
+    budget.windows,
+    budget.asOf,
+    exclusions,
+  );
   const result: AuditedContribution[] = [];
   let examined = 0;
   let next: number | null = null;
-  const rows = contributions(input, budget.objective.maxGapMs);
-  const covered: (Contribution & { excluded: boolean })[] = [];
-  for (let offset = 0; offset < rows.length; offset += 1) {
-    const row = rows[offset]!;
+  const covered = contract.inWindow(window);
+  for (const entry of contract.all()) {
+    const { row } = entry;
     if (row.at < window.start || row.at >= window.end) {
       continue;
     }
-    covered.push({ ...row, excluded: index.excludes(row.source, row.at) });
     examined += 1;
     if (examined <= after) {
       continue;
@@ -87,7 +95,7 @@ export function auditWindow(
       next ??= examined - 1;
       continue;
     }
-    result.push(explain(row, input.rows[offset]!, index, exclusions));
+    result.push(explain(entry, window, exclusions, contract));
   }
   return {
     budgetFingerprint: budget.fingerprint,
