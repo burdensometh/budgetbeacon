@@ -1,13 +1,13 @@
 import { createHash } from 'node:crypto';
 import { canonical, indexAtOrAfter } from '../core/identity.js';
 import type { IngestIndex } from '../ingest/index.js';
-import type { Exclusion, ServiceObjective } from '../policy/model.js';
+import type { CoverageGroup, Exclusion, ServiceObjective } from '../policy/model.js';
 import { allowedPpm } from '../policy/model.js';
 import { ExclusionIndex } from '../policy/intervals.js';
 import { contributions } from './contributions.js';
 import type { Contribution } from './contributions.js';
 import { burnRate, decimal } from './model.js';
-import type { BurnWindow, WindowQuality, WindowSpec } from './model.js';
+import type { BurnWindow, CoverageQuality, GroupCoverage, WindowQuality, WindowSpec } from './model.js';
 
 interface MarkedContribution extends Contribution {
   excluded: boolean;
@@ -120,12 +120,23 @@ function accumulate(
     const last = lastMeasured.get(source);
     return last === undefined || spec.end - last > contract.maxGapMs;
   });
+  // Groups measure redundancy: a redundant probe may fall silent while the
+  // rest of its group still covers the objective. Coverage is evaluated per
+  // group against the sources expected in this window, so a critical group's
+  // missing source cannot be excused by another group's surplus.
+  const groups = contract.groups;
+  if (groups !== undefined) {
+    quality.coverage = coverageQuality(groups, expectedSources, quality.missingSources);
+  }
   if (quality.measuredPoints > 0) {
     if (quality.missingSources.length || quality.gapCount || quality.resetCount || quality.invalidCount) {
       quality.mode = 'partial';
     } else {
       quality.mode = requests === 0n ? 'no-traffic' : 'complete';
     }
+  }
+  if (quality.coverage !== undefined && !quality.coverage.complete && quality.mode !== 'missing') {
+    quality.mode = 'partial';
   }
   return {
     ...spec,
@@ -134,5 +145,54 @@ function accumulate(
     quality,
     burnRate: burnRate(errors, requests, allowedPpm(contract)),
     evidence: digest.digest('hex'),
+  };
+}
+
+function coverageQuality(
+  groups: readonly CoverageGroup[],
+  expectedSources: readonly string[],
+  missingSources: readonly string[],
+): CoverageQuality {
+  const expected = new Set(expectedSources);
+  const missing = new Set(missingSources);
+  const grouped = new Set<string>();
+  const result: GroupCoverage[] = groups.map(raw => {
+    // Contracts reach the engine through the objective parser, but tolerate a
+    // raw group here so the derived window never carries undefined fields.
+    const group = raw as Partial<CoverageGroup> & { sources: string[] };
+    const critical = group.critical === true;
+    const minimumSources = typeof group.minimumSources === 'number'
+      ? group.minimumSources
+      : critical ? group.sources.length : Math.max(1, group.sources.length - 1);
+    const inWindow = group.sources.filter(source => expected.has(source)).sort();
+    for (const source of group.sources) {
+      grouped.add(source);
+    }
+    const absent = inWindow.filter(source => missing.has(source));
+    const measured = inWindow.filter(source => !missing.has(source));
+    // Each group is judged only against its own expected sources, so a surplus
+    // in one group can never cover a shortfall in another. The group's own
+    // threshold decides how many of its probes must report. A group with no
+    // expected sources left (for example, all excused by an incident
+    // exclusion) is vacuously satisfied, mirroring service-wide exclusions.
+    const need = Math.min(minimumSources, inWindow.length);
+    const satisfied = inWindow.length === 0 || measured.length >= need;
+    return {
+      id: group.id!,
+      minimumSources,
+      critical,
+      expectedSources: inWindow,
+      measuredSources: measured,
+      missingSources: absent,
+      satisfied,
+    };
+  });
+  const ungroupedSources = expectedSources.filter(source => !grouped.has(source)).sort();
+  const ungroupedMissing = ungroupedSources.filter(source => missing.has(source));
+  return {
+    complete: result.every(group => group.satisfied) && ungroupedMissing.length === 0,
+    groups: result,
+    ungroupedSources,
+    ungroupedMissing,
   };
 }

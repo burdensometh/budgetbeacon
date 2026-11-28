@@ -22,6 +22,27 @@ export interface WindowQuality {
   wrapCount: number;
   measuredPoints: number;
   excludedPoints: number;
+  /** Present only for objectives that declare coverage groups. */
+  coverage?: CoverageQuality;
+}
+
+export interface GroupCoverage {
+  id: string;
+  minimumSources: number;
+  critical: boolean;
+  expectedSources: string[];
+  measuredSources: string[];
+  missingSources: string[];
+  satisfied: boolean;
+}
+
+export interface CoverageQuality {
+  /** Every expected source is accounted for at its group's threshold. */
+  complete: boolean;
+  groups: GroupCoverage[];
+  /** Expected sources that belong to no group must all report. */
+  ungroupedSources: string[];
+  ungroupedMissing: string[];
 }
 
 export interface BurnWindow extends WindowSpec {
@@ -48,7 +69,21 @@ export function burnRate(errors: bigint, requests: bigint, ppm: number): number 
 }
 
 export function hasWindowData(window: BurnWindow, contract: ServiceObjective): boolean {
-  return window.quality.mode === 'complete' && BigInt(window.traffic.requests) >= BigInt(contract.minimumRequests);
+  if (BigInt(window.traffic.requests) < BigInt(contract.minimumRequests)) {
+    return false;
+  }
+  const { quality } = window;
+  const coverage = quality.coverage;
+  if (coverage === undefined) {
+    return quality.mode === 'complete';
+  }
+  // Objectives without coverage groups keep the original completeness rule;
+  // grouped contracts admit a window that is merely `partial` because a
+  // redundant probe is silent, provided every group still meets its threshold.
+  if (quality.gapCount || quality.resetCount || quality.invalidCount) {
+    return false;
+  }
+  return quality.mode !== 'missing' && coverage.complete;
 }
 
 export function burnCompare(window: BurnWindow, contract: ServiceObjective, threshold: number): -1 | 0 | 1 {

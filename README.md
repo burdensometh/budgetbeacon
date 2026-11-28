@@ -53,6 +53,20 @@ Counter sources use `kind: "counter"` and readings with `total` and `bad`. A sou
 
 Windows use half-open intervals `[start, end)`. Rolling windows use UTC elapsed time. Local-day and local-month budgets use IANA zone boundaries, including 23-hour and 25-hour days. The budget accounting window begins at the later of the period start and the objective's effective time. Rolling alert and gate windows measure their full configured span and apply the current enabled objective. Sources are considered expected at the end of a window. Missing recent measurements and counter anomalies are exposed in quality fields. `window-audit` also reports internal gaps per source for investigation.
 
+### Grouped probe coverage
+
+A service measured by several redundant probes can declare `groups` on its objective. Each group lists the `sources` that measure the same signal, a `minimumSources` count, and whether it is `critical`:
+
+```sh
+curl -sS http://127.0.0.1:8787/v1/objectives \
+  -H 'Content-Type: application/json' \
+  -d '{"service":"store","version":2,"effectiveAt":0,"target":0.999,"calendar":{"kind":"rolling","durationMs":86400000},"maxGapMs":600000,"minimumRequests":1,"gateShortMs":300000,"gateMaxBurn":2,"rules":[],"groups":[{"id":"edge","sources":["edge-a","edge-b","edge-c"],"minimumSources":2},{"id":"canary","sources":["canary"],"minimumSources":1,"critical":true}]}'
+```
+
+Coverage is judged per group against the sources expected in each window, so a group's surplus never covers another group's shortfall; a `critical` group demands all of its own sources, and one of its probes going silent fails the budget and gate even when the rest of the service is healthy. A non-critical group admits up to `minimumSources` measured probes; with two or more redundant probes the default `minimumSources` is one fewer than the group size, so a single redundant probe may be missing while the budget and admission are still evaluated from the measured traffic. A source may appear in only one group per contract, and sources listed in no group must all report.
+
+When a contract declares groups, a window whose only defect is a tolerated silent probe stays usable: `hasWindowData` admits it as long as every group meets its threshold, while gaps, resets and invalid counter deltas still withhold evidence. `windows`, `budget` and `window-audit` expose `quality.coverage` with each group's expected, measured and missing sources. Objectives published before grouped coverage omit `groups` entirely, so their stored form, fingerprints, alerts and gate receipts replay unchanged; a later grouped contract does not reinterpret the earlier evidence.
+
 An earned budget is `requests × (1,000,000 − target_ppm)` microrequests. Spent budget is `errors × 1,000,000`. The balance persists integer strings and threshold comparisons use exact rational arithmetic. `burnRate` and `remainingFraction` are display ratios. An unavailable ratio is represented as JSON null. Evidence insufficient to admit a change fails closed.
 
 ## Incident, notification, and gate
@@ -124,7 +138,7 @@ A writer lock surviving an unclean exit protects the ledger from concurrent writ
 | Directory | Entry point |
 | --- | --- |
 | `src/ingest` | `IngestIndex`, `observationBatch` and offline `ingestFile` |
-| `src/windows` | `evaluateWindows`, counter contributions and archived audit |
+| `src/windows` | `evaluateWindows`, counter contributions, grouped coverage and archived audit |
 | `src/policy` | `PolicyIndex`, calendar periods and exclusion coverage |
 | `src/budget` | `calculateBudget`, `BudgetLedger` and revision reconciliation |
 | `src/alerts` | `AlertLedger`, dual-window evaluation and webhook delivery |

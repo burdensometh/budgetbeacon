@@ -1,5 +1,5 @@
 import { DAY, timestamp, timeSpan } from '../core/time.js';
-import { choice, fields, id, integer, list, number, object, string, unique } from '../core/validation.js';
+import { boolean, choice, fields, id, integer, list, number, object, string, unique } from '../core/validation.js';
 import { invalid } from '../core/errors.js';
 
 export const PPM = 1_000_000;
@@ -19,6 +19,21 @@ export interface Rule {
   severity: 'warning' | 'critical';
 }
 
+/**
+ * A coverage group bundles sources that redundantly measure the same thing.
+ * Each group must satisfy its own threshold within a window; a source may be
+ * listed in at most one group per contract, and a critical group's shortfall
+ * is never offset by surplus sources in another group.
+ */
+export interface CoverageGroup {
+  id: string;
+  sources: string[];
+  /** Measured sources required among the group's expected sources in a window. */
+  minimumSources: number;
+  /** A shortfall in a critical group fails closed on its own. */
+  critical: boolean;
+}
+
 export interface ServiceObjective {
   service: string;
   version: number;
@@ -30,6 +45,8 @@ export interface ServiceObjective {
   gateShortMs: number;
   gateMaxBurn: number;
   rules: Rule[];
+  /** Absent on contracts published before grouped coverage existed. */
+  groups?: CoverageGroup[];
 }
 
 export interface Incident {
@@ -98,16 +115,89 @@ function rule(input: unknown): Rule {
   };
 }
 
+function coverageGroup(input: unknown): CoverageGroup {
+  const data = object(input, 'coverage group');
+  fields(data, [
+    'id', 'sources', 'probes', 'members',
+    'minimumSources', 'minimum', 'minSources', 'threshold',
+    'fraction', 'ratio', 'critical',
+  ], 'coverage group');
+  const listed = data.sources ?? data.probes ?? data.members;
+  const sources = unique(
+    list(listed, 'group.sources', 100).map(value => id(value, 'group.source')),
+    value => value,
+    'group.sources',
+  ).sort();
+  if (sources.length === 0) {
+    invalid('group.sources must list at least one source');
+  }
+  const critical = data.critical === undefined ? false : boolean(data.critical, 'group.critical');
+  // A redundant probe may fall silent by default: a non-critical group accepts
+  // one missing source, while a critical group tolerates none.
+  const fallback = critical ? sources.length : Math.max(1, sources.length - 1);
+  return {
+    id: id(data.id, 'group.id'),
+    sources,
+    minimumSources: threshold(data, sources.length, fallback),
+    critical,
+  };
+}
+
+function threshold(data: Record<string, unknown>, size: number, fallback: number): number {
+  const counts = [data.minimumSources, data.minimum, data.minSources, data.threshold]
+    .filter(value => value !== undefined);
+  const fractions = [data.fraction, data.ratio].filter(value => value !== undefined);
+  if (counts.length + fractions.length > 1) {
+    invalid('coverage group must state one coverage threshold');
+  }
+  if (counts.length === 1) {
+    return integer(counts[0], 'group.minimumSources', 1, size);
+  }
+  if (fractions.length === 1) {
+    const share = number(fractions[0], 'group.fraction', 0, 1);
+    if (share <= 0) {
+      invalid('coverage group fraction must be above zero');
+    }
+    return Math.min(size, Math.max(1, Math.ceil(share * size)));
+  }
+  return fallback;
+}
+
 export function objective(input: unknown): ServiceObjective {
   const data = object(input, 'objective');
   fields(data, [
     'service', 'version', 'effectiveAt', 'target', 'calendar', 'maxGapMs',
     'minimumRequests', 'gateShortMs', 'gateMaxBurn', 'rules',
+    'groups', 'coverage', 'probeGroups',
   ], 'objective');
   const target = number(data.target, 'objective.target', 1 / PPM, 1 - 1 / PPM);
   const ppm = Math.round(target * PPM);
   if (Math.abs(target - ppm / PPM) > 1e-12) {
     invalid('objective.target supports up to six decimal places');
+  }
+  // Contracts published before grouped coverage omit groups entirely so that
+  // their stored form and fingerprints replay byte-for-byte.
+  const declared = [data.groups, data.coverage, data.probeGroups].filter(value => value !== undefined);
+  if (declared.length > 1) {
+    invalid('objective must declare coverage groups once');
+  }
+  let groups: CoverageGroup[] | undefined;
+  if (declared.length === 1) {
+    groups = unique(
+      list(declared[0], 'objective.groups', 50).map(coverageGroup),
+      row => row.id,
+      'groups',
+    );
+    const membership = new Map<string, string>();
+    for (const group of groups) {
+      for (const source of group.sources) {
+        const previous = membership.get(source);
+        if (previous !== undefined) {
+          invalid('source ' + source + ' belongs to more than one coverage group in this contract');
+        }
+        membership.set(source, group.id);
+      }
+    }
   }
   return {
     service: id(data.service, 'objective.service'),
@@ -120,6 +210,7 @@ export function objective(input: unknown): ServiceObjective {
     gateShortMs: integer(data.gateShortMs, 'objective.gateShortMs', 1, 90 * DAY),
     gateMaxBurn: number(data.gateMaxBurn, 'objective.gateMaxBurn', 0.01, 100_000),
     rules: unique(list(data.rules, 'objective.rules', 20).map(rule), row => row.id, 'rules'),
+    ...(groups === undefined ? {} : { groups }),
   };
 }
 

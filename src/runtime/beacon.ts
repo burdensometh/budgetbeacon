@@ -13,6 +13,7 @@ import type { Observation, SourceRoute } from '../ingest/model.js';
 import type { JournalEvent } from '../journal/events.js';
 import type { Frame } from '../journal/format.js';
 import { Journal } from '../journal/store.js';
+import { objective } from '../policy/model.js';
 import type { ExclusionInput, Incident, ServiceObjective } from '../policy/model.js';
 import { evaluateBatch } from './evaluations.js';
 import type { EvaluationBatchInput } from './evaluations.js';
@@ -89,10 +90,14 @@ export class Beacon {
 
   publishObjective(contract: ServiceObjective) {
     return this.write(async () => {
-      if (this.state.policy.prepareObjective(contract)) {
-        await this.journal.append({ kind: 'objective.published', data: contract }, this.now());
+      // Normalize through the contract parser so the bytes appended here and
+      // the contract a replay derives are identical, including defaulted group
+      // thresholds and omitted legacy fields.
+      const normalized = objective(contract);
+      if (this.state.policy.prepareObjective(normalized)) {
+        await this.journal.append({ kind: 'objective.published', data: normalized }, this.now());
       }
-      return contract;
+      return normalized;
     });
   }
 

@@ -58,6 +58,13 @@ export function integerText(value: string, label: string, min: number, max: numb
   return integer(Number(value), label, min, max);
 }
 
+export function boolean(value: unknown, label: string): boolean {
+  if (typeof value !== 'boolean') {
+    invalid(label + ' must be a boolean');
+  }
+  return value;
+}
+
 export function number(value: unknown, label: string, min: number, max: number): number {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
     invalid(label + ' must be a finite number in [' + min + ', ' + max + ']');
